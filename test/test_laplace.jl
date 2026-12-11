@@ -142,4 +142,10 @@ end
     fractional = borel(FormalSeries([1.0];power_offset=1//2))
     constant = PadeApproximant([1.0],[1.0],:zeta)
     @test_throws InvalidArgument laplace_sum(fractional,constant,0.2;θ=2pi)
+    # θ = π with fractional β and ħ < 0: factored phase avoids principal-branch sign flip
+    s_pi = laplace_sum(fractional, constant, -0.25; θ = Float64(π))
+    @test s_pi ≈ im * sqrt(0.25) rtol = 1e-10
+    # Zero approximant with positive atol succeeds cleanly
+    z_approx = PadeApproximant([0.0], [1.0], :zeta)
+    @test abs(laplace_sum(B, z_approx, 0.2; atol = 1e-12)) < 1e-12
 end
