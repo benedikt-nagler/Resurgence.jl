@@ -1,19 +1,4 @@
 # Darboux subtraction for a supplied singularity model; not a proof of analytic structure.
-# Γ(x) for real x (poles at nonpositive integers excluded), via _gamma and the
-# recurrence for x ≤ 0.
-function _gamma_real(x::Real)
-    x > 0 && return _gamma(x)
-    (isinteger(x) || iszero(x)) &&
-        throw(InvalidArgument("Γ has a pole at $x"))
-    m = Int(ceil(-float(x))) + 1
-    g = _gamma(float(x) + m)
-    z = float(x) + m
-    for _ in 1:m
-        z -= 1
-        g /= z
-    end
-    g
-end
 
 """
     subtract_singularity(B::BorelSeries, zeta0; beta = 1, c = nothing,
@@ -70,14 +55,18 @@ function subtract_singularity(B::BorelSeries, zeta0::Number;
     end
     # peel: t_n = c (β)_n ζ₀^{-n}/n!, with t_{n+1} = t_n (β+n)/((n+1) ζ₀)
     t = camp * one(b[1])
-    peeled = Vector{typeof(b[1] - t)}(undef, N)
+    exact_step = _is_exact_type(typeof(t)) && _is_exact_type(typeof(beta)) && _is_exact_type(typeof(zeta0))
+    step_val(n) = exact_step ? (Rational{BigInt}(beta) + n) // (Rational{BigInt}(n + 1) * zeta0) :
+                               (beta + n) / ((n + 1) * zeta0)
+    peeled = Vector{typeof(b[1] - t * step_val(0))}(undef, N)
     for n in 0:(N - 1)
         peeled[n + 1] = b[n + 1] - t
-        t *= (beta + n) / ((n + 1) * zeta0)
+        t *= step_val(n)
     end
     out = BorelSeries(FormalSeries(peeled, variable(B);
                                    power_offset = B.beta - 1),
-                      B.beta, oftype(peeled[1], B.constant_term), B.source_var)
+                      B.beta, oftype(peeled[1], B.constant_term), B.source_var,
+                      B.has_constant)
     (peeled = out, c = camp, zeta0 = zeta0, beta = beta)
 end
 

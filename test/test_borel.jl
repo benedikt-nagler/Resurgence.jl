@@ -27,6 +27,17 @@
         # BigFloat coefficients
         G = FormalSeries([big"1.5", big"2.5"]; power_offset = 2//1)
         @test inverse_borel(borel(G)) == G
+        # offset 0 with a_0 == 0: zero constant term still preserved on round trip
+        Φ0 = FormalSeries([0//1, 1//1, 2//1]; power_offset = 0//1)
+        B0 = borel(Φ0)
+        @test B0.has_constant
+        @test inverse_borel(B0) == Φ0
+        # Float64 coefficients stay Float64 (no silent BigFloat promotion)
+        Ff = FormalSeries([1.0, 2.0, 6.0]; power_offset = 1//1)
+        Bf = borel(Ff)
+        @test Bf isa BorelSeries{Float64}
+        @test inverse_borel(Bf) isa FormalSeries{Float64}
+        @test coefficients(inverse_borel(Bf)) ≈ coefficients(Ff)
         # AbstractAlgebra field elements by duck typing
         F = AbstractAlgebra.QQ
         H = FormalSeries([F(1), F(1, 2), F(1, 6)]; power_offset = 1//1)

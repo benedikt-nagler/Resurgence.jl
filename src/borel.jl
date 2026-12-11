@@ -24,18 +24,43 @@ struct BorelSeries{T} <: AbstractSeries
     beta::Rational{Int}
     constant_term::T
     source_var::Symbol
+    has_constant::Bool
 end
+
+BorelSeries(series::FormalSeries{T}, beta::Rational{Int}, constant_term::T,
+            source_var::Symbol) where {T} =
+    BorelSeries{T}(series, beta, constant_term, source_var, !iszero(constant_term))
 
 n_terms(B::BorelSeries) = n_terms(B.series)
 coefficients(B::BorelSeries) = coefficients(B.series)
 variable(B::BorelSeries) = variable(B.series)
+power_offset(B::BorelSeries) = power_offset(B.series)
 is_exact(B::BorelSeries) = is_exact(B.series)
 Base.getindex(B::BorelSeries, n::Integer) = B.series[n]
 Base.eltype(::Type{BorelSeries{T}}) where {T} = T
 
 Base.:(==)(A::BorelSeries, B::BorelSeries) =
     A.series == B.series && A.beta == B.beta &&
-    A.constant_term == B.constant_term && A.source_var == B.source_var
+    A.constant_term == B.constant_term && A.source_var == B.source_var &&
+    A.has_constant == B.has_constant
+
+Base.hash(B::BorelSeries, h::UInt) =
+    hash(B.has_constant, hash(B.source_var, hash(B.constant_term,
+         hash(B.beta, hash(B.series, hash(:BorelSeries, h))))))
+
+# Preserve caller floating-point precision instead of silently promoting
+# Float64 / ComplexF64 to BigFloat when dividing/multiplying by Rational{BigInt}.
+_div_poch(a::T, p::Rational{BigInt}) where {T <: AbstractFloat} =
+    T(BigFloat(a) / p)
+_div_poch(a::Complex{T}, p::Rational{BigInt}) where {T <: AbstractFloat} =
+    Complex{T}(T(BigFloat(real(a)) / p), T(BigFloat(imag(a)) / p))
+_div_poch(a, p::Rational{BigInt}) = a / p
+
+_mul_poch(b::T, p::Rational{BigInt}) where {T <: AbstractFloat} =
+    T(BigFloat(b) * p)
+_mul_poch(b::Complex{T}, p::Rational{BigInt}) where {T <: AbstractFloat} =
+    Complex{T}(T(BigFloat(real(b)) * p), T(BigFloat(imag(b)) * p))
+_mul_poch(b, p::Rational{BigInt}) = b * p
 
 # (β)_n as exact Rational{BigInt}; poch[n+1] = (β)_n.
 function _pochhammer_table(beta::Rational{Int}, n::Integer)
@@ -67,7 +92,8 @@ function borel(Φ::FormalSeries{T};
                var::Symbol = :ζ) where {T}
     β = Rational{Int}(beta)
     β ≥ 0 || throw(InvalidArgument("borel requires a leading power β ≥ 0, got $β"))
-    if iszero(β)
+    has_const = iszero(β)
+    if has_const
         constant = Φ.coeffs[1]
         length(Φ.coeffs) ≥ 2 ||
             throw(InvalidArgument("a constant series has no Borel transform; need ≥ 2 terms"))
@@ -78,10 +104,9 @@ function borel(Φ::FormalSeries{T};
         a = Φ.coeffs
     end
     poch = _pochhammer_table(β, length(a))
-    b = [a[k] / poch[k] for k in eachindex(a)]
-    # dividing by Rational{BigInt} pochhammers may promote the coefficient type
+    b = [_div_poch(a[k], poch[k]) for k in eachindex(a)]
     BorelSeries(FormalSeries(b, var; power_offset = β - 1), β,
-                oftype(b[1], constant), Φ.var)
+                oftype(b[1], constant), Φ.var, has_const)
 end
 
 borel(::BorelSeries; kwargs...) =
@@ -97,11 +122,11 @@ constant term. `inverse_borel(borel(Φ)) == Φ` in every coefficient type.
 function inverse_borel(B::BorelSeries{T}) where {T}
     b = B.series.coeffs
     poch = _pochhammer_table(B.beta, length(b))
-    a = [b[k] * poch[k] for k in eachindex(b)]
-    if iszero(B.constant_term)
-        FormalSeries(a, B.source_var; power_offset = B.beta)
-    else
+    a = [_mul_poch(b[k], poch[k]) for k in eachindex(b)]
+    if B.has_constant
         # β was 0 at transform time: constant term split off, effective β = 1
-        FormalSeries(vcat(B.constant_term, a), B.source_var; power_offset = 0//1)
+        FormalSeries(vcat(oftype(a[1], B.constant_term), a), B.source_var; power_offset = 0//1)
+    else
+        FormalSeries(a, B.source_var; power_offset = B.beta)
     end
 end

@@ -56,7 +56,11 @@ function Base.show(io::IO, B::BorelSeries{T}) where {T}
 end
 
 function Base.show(io::IO, ::MIME"text/latex", B::BorelSeries)
-    print(io, "\$\\frac{1}{\\Gamma($(B.beta))}\\left(",
+    print(io, "\$")
+    if !iszero(B.constant_term)
+        print(io, _term_string(B.constant_term, B.source_var, 0//1; latex = true), " + ")
+    end
+    print(io, "\\frac{1}{\\Gamma($(B.beta))}\\left(",
           _series_string(B.series.coeffs, variable(B), B.series.power_offset;
                          latex = true), "\\right)\$")
 end

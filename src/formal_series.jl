@@ -39,9 +39,9 @@ struct FormalSeries{T} <: AbstractSeries
     end
 end
 
-function FormalSeries(coeffs::Vector{T}, var::Symbol = :ħ;
+function FormalSeries(coeffs::AbstractVector{T}, var::Symbol = :ħ;
                       power_offset::Union{Rational{Int},Integer} = 0//1) where {T}
-    FormalSeries{T}(coeffs, var, Rational{Int}(power_offset))
+    FormalSeries{T}(collect(T, coeffs), var, Rational{Int}(power_offset))
 end
 
 # -- accessors ---------------------------------------------------------------------
@@ -102,6 +102,24 @@ end
 Base.:(==)(Φ::FormalSeries, Ψ::FormalSeries) =
     Φ.var == Ψ.var && Φ.power_offset == Ψ.power_offset && Φ.coeffs == Ψ.coeffs
 
+Base.hash(Φ::FormalSeries, h::UInt) =
+    hash(Φ.coeffs, hash(Φ.power_offset, hash(Φ.var, hash(:FormalSeries, h))))
+
+Base.copy(Φ::FormalSeries) = FormalSeries(copy(Φ.coeffs), Φ.var; power_offset = Φ.power_offset)
+Base.iszero(Φ::FormalSeries) = all(iszero, Φ.coeffs)
+Base.zero(Φ::FormalSeries) = FormalSeries(zero.(Φ.coeffs), Φ.var; power_offset = Φ.power_offset)
+function Base.one(Φ::FormalSeries{T}) where {T}
+    c = zeros(T, length(Φ.coeffs))
+    c[1] = one(Φ.coeffs[1])
+    FormalSeries(c, Φ.var; power_offset = 0//1)
+end
+function Base.isapprox(Φ::FormalSeries, Ψ::FormalSeries; kwargs...)
+    Φ.var == Ψ.var && Φ.power_offset == Ψ.power_offset &&
+        length(Φ.coeffs) == length(Ψ.coeffs) &&
+        isapprox(Φ.coeffs, Ψ.coeffs; kwargs...)
+end
+Base.broadcastable(Φ::FormalSeries) = Ref(Φ)
+
 # -- arithmetic --------------------------------------------------------------------
 
 function _check_compatible(Φ::FormalSeries, Ψ::FormalSeries)
@@ -110,33 +128,37 @@ function _check_compatible(Φ::FormalSeries, Ψ::FormalSeries)
 end
 
 # Align two series to a common power offset (must differ by an integer for +/−).
-function _aligned_coeffs(Φ::FormalSeries{T}, Ψ::FormalSeries{T}) where {T}
+function _aligned_coeffs(Φ::FormalSeries{T1}, Ψ::FormalSeries{T2}) where {T1, T2}
     shift = Φ.power_offset - Ψ.power_offset
     denominator(shift) == 1 ||
         throw(IncompatibleSeries(:power_offset, Φ.power_offset, Ψ.power_offset))
     s = Int(numerator(shift))
+    z = zero(Φ.coeffs[1] + Ψ.coeffs[1])
+    T = typeof(z)
+    a0 = T1 === T ? Φ.coeffs : convert.(T, Φ.coeffs)
+    b0 = T2 === T ? Ψ.coeffs : convert.(T, Ψ.coeffs)
     # pad the series with the larger offset by |s| leading zeros
     if s ≥ 0
         offset = Ψ.power_offset
-        a = vcat(fill(zero(Φ.coeffs[1]), s), Φ.coeffs)
-        b = Ψ.coeffs
+        a = vcat(fill(z, s), a0)
+        b = b0
     else
         offset = Φ.power_offset
-        a = Φ.coeffs
-        b = vcat(fill(zero(Ψ.coeffs[1]), -s), Ψ.coeffs)
+        a = a0
+        b = vcat(fill(z, -s), b0)
     end
     # a common truncation order: the shorter tail wins
     N = min(length(a), length(b))
     a[1:N], b[1:N], offset
 end
 
-function Base.:+(Φ::FormalSeries{T}, Ψ::FormalSeries{T}) where {T}
+function Base.:+(Φ::FormalSeries, Ψ::FormalSeries)
     _check_compatible(Φ, Ψ)
     a, b, offset = _aligned_coeffs(Φ, Ψ)
     FormalSeries(a .+ b, Φ.var; power_offset = offset)
 end
 
-function Base.:-(Φ::FormalSeries{T}, Ψ::FormalSeries{T}) where {T}
+function Base.:-(Φ::FormalSeries, Ψ::FormalSeries)
     _check_compatible(Φ, Ψ)
     a, b, offset = _aligned_coeffs(Φ, Ψ)
     FormalSeries(a .- b, Φ.var; power_offset = offset)
@@ -149,7 +171,7 @@ Base.:-(Φ::FormalSeries) = FormalSeries(-Φ.coeffs, Φ.var; power_offset = Φ.p
 
 Cauchy product, truncated to `min(n_terms(Φ), n_terms(Ψ))` terms; power offsets add.
 """
-function Base.:*(Φ::FormalSeries{T}, Ψ::FormalSeries{T}) where {T}
+function Base.:*(Φ::FormalSeries, Ψ::FormalSeries)
     _check_compatible(Φ, Ψ)
     N = min(length(Φ.coeffs), length(Ψ.coeffs))
     c = [sum(Φ.coeffs[k + 1] * Ψ.coeffs[n - k + 1] for k in 0:n) for n in 0:(N - 1)]
@@ -159,6 +181,8 @@ end
 Base.:*(λ::Number, Φ::FormalSeries) =
     FormalSeries(λ .* Φ.coeffs, Φ.var; power_offset = Φ.power_offset)
 Base.:*(Φ::FormalSeries, λ::Number) = λ * Φ
+Base.:/(Φ::FormalSeries, λ::Number) =
+    FormalSeries(Φ.coeffs ./ λ, Φ.var; power_offset = Φ.power_offset)
 
 """
     truncate(Φ::FormalSeries, n) -> FormalSeries
@@ -180,12 +204,14 @@ integral. Fractional powers use the corresponding coefficient arithmetic.
 """
 function derivative(Φ::FormalSeries)
     β = Φ.power_offset
-    c = [_power_factor(β + (k - 1)) * Φ.coeffs[k] for k in eachindex(Φ.coeffs)]
+    c = if denominator(β) == 1
+        b0 = numerator(β)
+        [(b0 + (k - 1)) * Φ.coeffs[k] for k in eachindex(Φ.coeffs)]
+    else
+        [(β + (k - 1)) * Φ.coeffs[k] for k in eachindex(Φ.coeffs)]
+    end
     FormalSeries(c, Φ.var; power_offset = β - 1)
 end
-
-# an integral power multiplies exactly in T; a fractional one has to go through Rational
-_power_factor(p::Rational{Int}) = denominator(p) == 1 ? numerator(p) : p
 
 # multiply by x^s (s an integer): shift the leading power, keep the coefficients
 _shift_power(Φ::FormalSeries, s::Integer) =
