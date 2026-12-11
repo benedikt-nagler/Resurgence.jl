@@ -35,6 +35,11 @@ struct PadeApproximant{T} <: AbstractBorelApproximant
     var::Symbol
 end
 
+Base.:(==)(a::PadeApproximant, b::PadeApproximant) =
+    a.p == b.p && a.q == b.q && a.var == b.var
+Base.hash(r::PadeApproximant, h::UInt) =
+    hash(r.var, hash(r.q, hash(r.p, hash(:PadeApproximant, h))))
+
 numerator_degree(r::PadeApproximant) = length(r.p) - 1
 denominator_degree(r::PadeApproximant) = length(r.q) - 1
 variable(r::PadeApproximant) = r.var
@@ -50,6 +55,8 @@ _horner(c::Vector, z) = foldr((cᵢ, acc) -> cᵢ + z * acc, c; init = zero(c[1]
 function _solve_dense!(A::Matrix{T}, b::Vector{T}) where {T}
     n = length(b)
     exact = _is_exact_type(T)
+    col_scales = exact ? nothing : [maximum(abs, @view A[:, k]; init = zero(real(T))) for k in 1:n]
+    tol_factor = exact ? 0.0 : 100 * eps(real(T))
     for k in 1:n
         piv = 0
         if exact
@@ -63,7 +70,10 @@ function _solve_dense!(A::Matrix{T}, b::Vector{T}) where {T}
             for i in (k + 1):n
                 abs(A[i, k]) > abs(A[piv, k]) && (piv = i)
             end
-            iszero(A[piv, k]) && (piv = 0)
+            scale = col_scales[k]
+            if iszero(scale) || abs(A[piv, k]) <= tol_factor * scale
+                piv = 0
+            end
         end
         piv == 0 && return nothing
         if piv != k
@@ -104,25 +114,66 @@ down the degeneracy block, by Baker's block theorem, until the system is regular
 or ``M = 0``) - the reduced approximant still matches the series through the
 originally requested order when the degeneracy is exact.
 """
+function _pade_field_vec(c::AbstractVector{T}) where {T}
+    if T <: Integer
+        return Rational{BigInt}[Rational{BigInt}(x) for x in c]
+    elseif T <: Complex{<:Integer}
+        return Complex{Rational{BigInt}}[Complex{Rational{BigInt}}(real(x), imag(x)) for x in c]
+    else
+        return c
+    end
+end
+
 function pade(c::AbstractVector{T}, L::Integer, M::Integer; var::Symbol = :ζ,
               reduce::Bool = false) where {T}
     (L ≥ 0 && M ≥ 0) || throw(InvalidArgument("Padé orders must be ≥ 0, got [$L/$M]"))
     length(c) ≥ L + M + 1 ||
         throw(InvalidArgument("[$L/$M] Padé needs $(L + M + 1) coefficients, got $(length(c))"))
-    at(m) = m < 0 ? zero(c[1]) : c[m + 1]
+    cf = _pade_field_vec(c)
     if M == 0
-        return PadeApproximant(collect(c[1:(L + 1)]), [one(c[1])], var)
+        return PadeApproximant(collect(cf[1:(L + 1)]), [one(cf[1])], var)
     end
+    # Exact power-of-2 variable rescaling z = s * u for floating-point inputs so
+    # geometrically growing/decaying series stay well-conditioned without rounding error.
+    EF = eltype(cf)
+    scale_exp = 0
+    work = cf
+    if !_is_exact_type(EF) && EF <: Union{AbstractFloat,Complex{<:AbstractFloat}}
+        RT = real(EF)
+        i1 = findfirst(!iszero, @view cf[1:(L + M + 1)])
+        i2 = findlast(!iszero, @view cf[1:(L + M + 1)])
+        if i1 !== nothing && i2 !== nothing && i2 > i1
+            ratio = abs(cf[i2]) / abs(cf[i1])
+            if isfinite(ratio) && ratio > 0
+                raw_exp = round(Int, -log2(Float64(ratio)) / (i2 - i1))
+                max_e = max(0, div(800, max(L + M, 1)))
+                scale_exp = clamp(raw_exp, -max_e, max_e)
+                if scale_exp != 0
+                    work = [cf[k + 1] * ldexp(one(RT), k * scale_exp) for k in 0:(L + M)]
+                end
+            end
+        end
+    end
+    at(m) = m < 0 ? zero(work[1]) : work[m + 1]
     # q₀ = 1; solve Σ_{j=1}^{M} q_j c_{L+i-j} = -c_{L+i},  i = 1..M
     A = [at(L + i - j) for i in 1:M, j in 1:M]
     rhs = [-at(L + i) for i in 1:M]
     qtail = _solve_dense!(A, rhs)
     if qtail === nothing
         reduce || throw(DegeneratePade(Int(L), Int(M)))
-        return pade(c, max(L - 1, 0), M - 1; var, reduce = true)
+        return pade(cf, max(L - 1, 0), M - 1; var, reduce = true)
     end
-    q = vcat(one(c[1]), qtail)
+    q = vcat(one(work[1]), qtail)
     p = [sum(q[j + 1] * at(k - j) for j in 0:min(k, M)) for k in 0:L]
+    if scale_exp != 0
+        RT = real(EF)
+        for j in 1:M
+            q[j + 1] *= ldexp(one(RT), -j * scale_exp)
+        end
+        for k in 1:L
+            p[k + 1] *= ldexp(one(RT), -k * scale_exp)
+        end
+    end
     PadeApproximant(p, q, var)
 end
 
@@ -212,13 +263,21 @@ Pairs `ζ₀ => p(ζ₀)/q′(ζ₀)` for each simple pole of `r`, in the order 
 """
 function residues(r::PadeApproximant; refine::Bool = true)
     ζs = poles(r; refine)
+    isempty(ζs) && return Pair{Complex{BigFloat}, Complex{BigFloat}}[]
+    M = something(findlast(!iszero, r.q), 1) - 1
     pb = Complex{BigFloat}.(r.p)
-    qb = Complex{BigFloat}.(r.q)
-    dqb = [k * qb[k + 1] for k in 1:denominator_degree(r)]
-    for z in ζs
-        iszero(_horner(dqb,z)) && throw(InvalidArgument("residues requires simple denominator zeros"))
+    qb = Complex{BigFloat}.(r.q[1:(M + 1)])
+    dqb = [k * qb[k + 1] for k in 1:M]
+    dq_scale = maximum(abs, dqb; init = zero(BigFloat))
+    out = Vector{Pair{Complex{BigFloat}, Complex{BigFloat}}}(undef, length(ζs))
+    for (i, z) in pairs(ζs)
+        dq = _horner(dqb, z)
+        if iszero(dq) || abs(dq) <= 100 * eps(BigFloat) * dq_scale * (1 + abs(z))^(max(M - 1, 0))
+            throw(InvalidArgument("residues requires simple denominator zeros"))
+        end
+        out[i] = z => _horner(pb, z) / dq
     end
-    [ζ => _horner(pb, ζ) / _horner(dqb, ζ) for ζ in ζs]
+    return out
 end
 
 """

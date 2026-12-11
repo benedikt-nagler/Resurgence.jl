@@ -104,13 +104,11 @@ end
 # the plot is created; pole positions stay reactive through `refine`.
 function _draw_borel!(p, rs, labs)
     refine = p.refine[]
-    allζ = ComplexF64[]
-    for r in rs
-        append!(allζ, ComplexF64.(poles(r; refine)))
-    end
+    pole_lists = [ComplexF64.(poles(r; refine)) for r in rs]
+    allζ = reduce(vcat, pole_lists; init = ComplexF64[])
     _draw_rays!(p, allζ, p.rays[])
     for (k, r) in enumerate(rs)
-        ζs = ComplexF64.(poles(r; refine))
+        ζs = pole_lists[k]
         isempty(ζs) && continue
         ms = p.scale_by_residue[] ? _marker_sizes(r; refine) : 10.0
         scatter!(p, real.(ζs), imag.(ζs);
@@ -166,7 +164,7 @@ end
 
 function Makie.plot!(p::LargeOrder{<:Tuple{<:FormalSeries}})
     Φ = p.series[]
-    c = Float64.(Φ.coeffs)
+    c = Float64.(abs.(Φ.coeffs))
     ns = Int[]
     diag = Float64[]
     for n in 2:length(c)

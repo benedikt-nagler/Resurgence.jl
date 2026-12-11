@@ -25,6 +25,9 @@ struct ConformalMap{T}
     pair::Bool
 end
 
+Base.:(==)(a::ConformalMap, b::ConformalMap) = a.zeta0 == b.zeta0 && a.pair == b.pair
+Base.hash(m::ConformalMap, h::UInt) = hash(m.pair, hash(m.zeta0, hash(:ConformalMap, h)))
+
 """
     conformal_map(zeta0; pair = false) -> ConformalMap
 
@@ -40,10 +43,10 @@ function (m::ConformalMap)(ζ::Number)
     r = ζ / m.zeta0
     if m.pair
         u = sqrt(complex(1 - r^2))
-        iszero(r) ? zero(u) : (1 - u) / r
+        r / (1 + u)
     else
         u = sqrt(complex(1 - r))
-        (1 - u) / (1 + u)
+        r / (1 + u)^2
     end
 end
 
@@ -108,11 +111,16 @@ reports the branch point(s) plus the physical-sheet (``|w| < 1``) inner poles
 pulled back to the ζ-plane. Construct with [`conformal_borel`](@ref); plugs into
 [`laplace_sum`](@ref) through the approximant seam.
 """
-struct ConformalPade{T} <: AbstractBorelApproximant
-    map::ConformalMap
+struct ConformalPade{T, M<:ConformalMap} <: AbstractBorelApproximant
+    map::M
     inner::PadeApproximant{T}
     var::Symbol
 end
+
+Base.:(==)(a::ConformalPade, b::ConformalPade) =
+    a.map == b.map && a.inner == b.inner && a.var == b.var
+Base.hash(c::ConformalPade, h::UInt) =
+    hash(c.var, hash(c.inner, hash(c.map, hash(:ConformalPade, h))))
 
 variable(c::ConformalPade) = c.var
 
@@ -163,7 +171,8 @@ function poles(c::ConformalPade; refine::Bool = true)
     out = c.map.pair ? [ζ0, -ζ0] : [ζ0]
     for w in poles(c.inner; refine)
         abs(w) < 1 || continue                    # |w| ≥ 1 is the second sheet
-        push!(out, Complex{BigFloat}(inverse(c.map, w)))
+        ζ = Complex{BigFloat}(inverse(c.map, w))
+        isfinite(ζ) && push!(out, ζ)
     end
     sort!(out; by = abs)
 end

@@ -45,9 +45,11 @@ function Resurgence.aaa_borel(B::BorelSeries; samples::Integer = 128,
         R = if !isempty(ζs)
             Float64(abs(ζs[1]))
         else
+            N ≥ 2 || throw(NoSingularityFound(
+                "aaa_borel needs at least 2 coefficients to estimate a sampling radius; pass radius explicitly"))
             # crude radius-of-convergence estimate from the last coefficient ratio
-            r = abs(Float64(float(real(b[N - 1]))) + im * Float64(float(imag(b[N - 1])))) /
-                abs(Float64(float(real(b[N]))) + im * Float64(float(imag(b[N]))))
+            r = abs(ComplexF64(float(real(b[N - 1])), float(imag(b[N - 1])))) /
+                abs(ComplexF64(float(real(b[N])), float(imag(b[N]))))
             (isfinite(r) && r > 0) ||
                 throw(NoSingularityFound("aaa_borel could not estimate a sampling " *
                                          "radius; pass radius explicitly"))
@@ -58,7 +60,7 @@ function Resurgence.aaa_borel(B::BorelSeries; samples::Integer = 128,
         ρ = R * min(Float64(tol)^(1 / N), 0.9)
     end
     # sample the truncated reduced Borel sum on two concentric circles
-    c64 = [ComplexF64(ComplexF64(float(real(x)), float(imag(x)))) for x in b]
+    c64 = [ComplexF64(float(real(x)), float(imag(x))) for x in b]
     horner(z) = foldr((cᵢ, acc) -> cᵢ + z * acc, c64; init = zero(z))
     m = max(Int(samples) ÷ 2, 8)
     zs = ComplexF64[]

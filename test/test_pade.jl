@@ -98,6 +98,12 @@
         # nearest Padé pole converges slowly)
         ζa = borel_pade_poles(FormalSeries(:airy, 40))
         @test ζa[1] ≈ -4 // 3 atol = 1e-2
+        # Integer coefficient vectors promote to Rational{BigInt} cleanly
+        ri = pade([1, 1, 1, 1], 1, 1)
+        @test ri isa PadeApproximant{Rational{BigInt}}
+        @test ri(1 // 2) == 2 // 1
+        @test ri == pade([1, 1, 1, 1], 1, 1)
+        @test hash(ri) == hash(pade([1, 1, 1, 1], 1, 1))
     end
 end
 
