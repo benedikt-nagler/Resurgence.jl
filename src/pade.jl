@@ -101,6 +101,16 @@ function _solve_dense!(A::Matrix{T}, b::Vector{T}) where {T}
     x
 end
 
+function _pade_field_vec(c::AbstractVector{T}) where {T}
+    if T <: Integer
+        return Rational{BigInt}[Rational{BigInt}(x) for x in c]
+    elseif T <: Complex{<:Integer}
+        return Complex{Rational{BigInt}}[Complex{Rational{BigInt}}(real(x), imag(x)) for x in c]
+    else
+        return c
+    end
+end
+
 """
     pade(c::AbstractVector, L, M; var = :ζ, reduce = false) -> PadeApproximant
     pade(Φ::FormalSeries, L, M; reduce = false) -> PadeApproximant
@@ -114,16 +124,6 @@ down the degeneracy block, by Baker's block theorem, until the system is regular
 or ``M = 0``) - the reduced approximant still matches the series through the
 originally requested order when the degeneracy is exact.
 """
-function _pade_field_vec(c::AbstractVector{T}) where {T}
-    if T <: Integer
-        return Rational{BigInt}[Rational{BigInt}(x) for x in c]
-    elseif T <: Complex{<:Integer}
-        return Complex{Rational{BigInt}}[Complex{Rational{BigInt}}(real(x), imag(x)) for x in c]
-    else
-        return c
-    end
-end
-
 function pade(c::AbstractVector{T}, L::Integer, M::Integer; var::Symbol = :ζ,
               reduce::Bool = false) where {T}
     (L ≥ 0 && M ≥ 0) || throw(InvalidArgument("Padé orders must be ≥ 0, got [$L/$M]"))
