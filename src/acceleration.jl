@@ -21,9 +21,9 @@ return the extrapolated limit. Available `method`s:
   sequence elements (default: all); typically the fastest accelerator for both
   convergent and alternating divergent series.
 
-Precision follows the element type (`Rational` input is promoted to `BigFloat`);
-complex sequences work. See [`partial_sums`](@ref) for building the input from a
-[`FormalSeries`](@ref).
+Precision follows `float.(seq)` (`Rational{BigInt}` promotes to `BigFloat`,
+`Rational{Int}` to `Float64`); complex sequences work. See [`partial_sums`](@ref)
+for building the input from a [`FormalSeries`](@ref).
 """
 function accelerate(seq::AbstractVector; method::Symbol = :wynn,
                     order::Union{Nothing,Integer} = nothing)
@@ -62,8 +62,10 @@ function _shanks(s::Vector{T}, order::Integer) where {T}
     for _ in 1:order
         t = Vector{T}(undef, length(s) - 2)
         for n in 2:(length(s) - 1)
-            d = s[n + 1] + s[n - 1] - 2 * s[n]
-            t[n - 1] = iszero(d) ? s[n + 1] : (s[n + 1] * s[n - 1] - s[n]^2) / d
+            Δ1 = s[n] - s[n - 1]
+            Δ2 = s[n + 1] - s[n]
+            d = Δ2 - Δ1
+            t[n - 1] = iszero(d) ? s[n + 1] : s[n + 1] - Δ2^2 / d
         end
         s = t
     end
@@ -95,21 +97,20 @@ function _wynn_epsilon(s::Vector{T}, kmax::Integer) where {T}
     best
 end
 
-# Levin transform with β = 1, base index n₀ = 1 (0-based), depth k:
-# L_k = Σ_j (-1)^j C(k,j) c_{jk} s_{n₀+j}/ω_{n₀+j} / Σ_j (-1)^j C(k,j) c_{jk}/ω_{n₀+j}
-# with c_{jk} = ((1+n₀+j)/(1+n₀+k))^{k-1} and ω_n = Δs_{n-1} (t) or (n+1)Δs_{n-1} (u).
-# A zero difference means the sequence already converged exactly.
+# Levin transform with β = 1, using the tail of `s` (base index n₀ = length(s) - k - 1)
+# so lower orders still exploit the sharpest late terms of the sequence.
 function _levin(s::Vector{T}, k::Integer, u::Bool) where {T}
     R = real(T)
+    n0 = length(s) - k - 1                  # 0-based index of first used term (≥ 1)
     num = zero(T)
     den = zero(T)
     C = one(R)                              # binomial C(k, j), built iteratively
     for j in 0:k
-        n = 1 + j                           # 0-based sequence index used
+        n = n0 + j                          # 0-based sequence index used
         a = s[n + 1] - s[n]                 # Δs_{n-1} = s_n - s_{n-1}
         iszero(a) && return s[end]
         ω = u ? (n + 1) * a : a
-        c = C * (R(2 + j) / R(2 + k))^(k - 1)
+        c = C * (R(1 + n) / R(1 + n0 + k))^(k - 1)
         t = (isodd(j) ? -c : c) / ω
         num += t * s[n + 1]
         den += t

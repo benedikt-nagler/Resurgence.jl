@@ -35,8 +35,10 @@ Extrapolation is diagnostic. A small residual does not certify the fitted model.
 function large_order_fit(Φ::FormalSeries; order = nothing, method::Symbol = :richardson)
     order = order === nothing ? 4 : Int(order)
     N = n_terms(Φ)
-    N ≥ order + 3 ||
-        throw(InvalidArgument("large_order_fit needs ≥ $(order + 3) terms, got $N"))
+    min_dρ = (method === :wynn || method === :shanks) ? 2 * order + 1 :
+             (method === :levin_u || method === :levin_t) ? order + 2 : order + 1
+    N ≥ min_dρ + 2 ||
+        throw(InvalidArgument("large_order_fit with method=:$method and order=$order needs ≥ $(min_dρ + 2) terms, got $N"))
     m = [float(abs(c)) for c in Φ.coeffs]
     any(iszero, m) &&
         throw(InvalidArgument("large_order_fit requires nonzero coefficients"))
@@ -49,20 +51,19 @@ function large_order_fit(Φ::FormalSeries; order = nothing, method::Symbol = :ri
         "single-law action estimate is not finite and positive; the model is unresolved"))
     bseq = [A * ρ[n] - ((n - 1) + p0) for n in 1:(N - 1)]    # → b  (p_n, 0-based n)
     b = accelerate(bseq; method, order)
-    # S via one Γ evaluation plus upward recurrence Γ(x+1) = xΓ(x)
-    x1 = p0 + b                                              # p_0 + b
-    g = _gamma(x1 > 0 ? x1 : x1 + ceil(-x1) + 1)
-    if x1 ≤ 0                                                # undo the shift
-        z = x1 + ceil(-x1) + 1
-        while z > x1 + 1//2
-            z -= 1
-            g /= z
-        end
-    end
-    Sseq = Vector{T}(undef, N)
-    Apow = A^p0
-    for n in 0:(N - 1)
-        Sseq[n + 1] = m[n + 1] * Apow / g
+    isfinite(b) || throw(InvalidArgument(
+        "single-law exponent estimate b is not finite; the model is unresolved"))
+    # Start Sseq at the first n where p_n + b > 0 so Γ(p_n + b) is always finite and positive.
+    x1 = p0 + b
+    n_start = x1 > 0 ? 0 : Int(floor(-x1)) + 1
+    N - n_start ≥ min_dρ ||
+        throw(InvalidArgument("too few terms beyond Γ poles for large_order_fit"))
+    g = _gamma(n_start + x1)
+    Sseq = Vector{T}(undef, N - n_start)
+    Apow = A^(p0 + n_start)
+    for idx in 1:(N - n_start)
+        n = n_start + idx - 1
+        Sseq[idx] = m[n + 1] * Apow / g
         g *= (n + p0 + b)                                    # Γ(p_{n+1} + b)
         Apow *= A
     end
