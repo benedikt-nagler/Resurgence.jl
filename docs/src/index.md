@@ -24,5 +24,5 @@ higher-degree roots need independent checks. Small residuals do not certify root
 Angles supplied as Float64 retain that input precision even in a BigFloat calculation.
 
 Named Euler, Airy, exponential, quartic and zero-dimensional phi4 series are coefficient
-reference cases only. Removed models are preserved in `archive/2026-10-26-reduction/`,
-explicitly experimental and unvalidated. They are excluded from loading, tests and this manual.
+reference cases only. Removed experimental models from earlier development are excluded
+from loading, tests and this manual.

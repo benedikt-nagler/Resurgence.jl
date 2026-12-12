@@ -6,6 +6,7 @@ docs/build/
 docs/site/
 
 PLANNING/*
+archive/
 CLAUDE.md
 RECENT_CHANGES.md
 .gitignore

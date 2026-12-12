@@ -33,5 +33,5 @@ Integration of an approximant does not certify the original Borel sum. Higher-de
 locations retain a Float64 seeding limitation. Term sizes and order changes are not error bounds.
 
 See the [manual](https://benedikt-nagler.github.io/Resurgence.jl/).
-Removed layers are [archived](archive/2026-10-26-reduction/STATUS.md) and unvalidated.
+Earlier experimental layers were removed as unvalidated.
 ExactWKB.jl consumes the series-analysis core. See [LICENSE](LICENSE).

@@ -4,7 +4,7 @@
 
 The development tree removes transseries, alien/resonant model layers, topological strings,
 hyperasymptotic re-expansion and multi-saddle fitting. Historical entries below describe
-older versions. Removed work is preserved in `archive/2026-10-26-reduction/`.
+older versions.
 
 
 All notable changes to this project are documented in this file. The format follows
